@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { PaginaProtegida } from '@/components/PaginaProtegida'
+import { VisorContrato } from '@/components/VisorContrato'
 import { formatoBs, fechaCorta, esquemaDeAlquiler, redondear } from '@/lib/esquemaPago'
 import { estadoCuotas } from '@/lib/cobros'
 import { mesesHasta, mesCorto, aCSV, descargarArchivo, leerAlquileresPegados, NuevaFila } from '@/lib/planilla'
@@ -54,6 +55,7 @@ export default function PlanillaPage() {
   const [problemas, setProblemas] = useState<string[]>([])
   const [pegando, setPegando] = useState(false)
   const [textoPegado, setTextoPegado] = useState('')
+  const [contrato, setContrato] = useState<{ url: string; titulo: string } | null>(null)
 
   async function cargar() {
     const token = await obtenerToken()
@@ -321,7 +323,8 @@ export default function PlanillaPage() {
 
   const inp = 'w-full px-1.5 py-1 rounded border font-body text-xs text-ink'
   const cambiado = (a: any, k: keyof Campos) => (edits[a.id]?.[k] !== undefined ? 'border-ocre bg-[#FFF3C4]' : 'border-line bg-white')
-  const th = 'px-2 py-2 text-left font-semibold whitespace-nowrap'
+  // Encabezado fijo arriba al bajar por la tabla.
+  const th = 'px-1.5 py-2 text-left font-semibold whitespace-nowrap sticky top-0'
 
   return (
     <PaginaProtegida ancho>
@@ -396,26 +399,23 @@ export default function PlanillaPage() {
 
       {datos && (
         <>
-          <div className="overflow-x-auto border border-line rounded-xl bg-panel">
+          {/* La tabla se desplaza dentro de su recuadro: así los títulos y la
+              barra horizontal quedan siempre a la vista. */}
+          <div className="overflow-auto max-h-[85vh] border border-line rounded-xl bg-panel">
             <table className="border-collapse font-body text-xs min-w-full">
               <thead>
                 <tr className="bg-ink text-white">
-                  <th className={`${th} sticky left-0 z-10 bg-ink min-w-[150px]`}>Inmueble</th>
-                  <th className={`${th} min-w-[170px]`}>Inquilino</th>
-                  <th className={`${th} min-w-[110px]`}>Teléfono</th>
-                  <th className={`${th} min-w-[130px]`}>Administra</th>
-                  <th className={`${th} min-w-[90px]`}>Canon</th>
-                  <th className={`${th} min-w-[60px]`} title="Paga dentro de los primeros N días">Día</th>
-                  <th className={`${th} min-w-[130px]`}>Fin contrato</th>
-                  <th className={`${th} min-w-[100px]`}>Estado</th>
+                  <th className={`${th} left-0 z-30 bg-ink min-w-[112px]`}>Inmueble</th>
+                  <th className={`${th} z-20 bg-ink min-w-[128px]`}>Inquilino</th>
+                  <th className={`${th} z-20 bg-ink min-w-[108px]`}>Administra</th>
+                  <th className={`${th} z-20 bg-ink min-w-[84px]`} title="Canon mensual, y dentro de los primeros cuántos días paga">Canon / día</th>
+                  <th className={`${th} z-20 bg-ink min-w-[122px]`}>Contrato (fin)</th>
                   {meses.map((m) => (
-                    <th key={m} className={`${th} min-w-[120px] text-center ${m === mesHoy ? 'bg-[#2F4A3C]' : ''}`}>{mesCorto(m)}</th>
+                    <th key={m} className={`${th} z-20 min-w-[94px] text-center ${m === mesHoy ? 'bg-[#2F4A3C]' : 'bg-ink'}`}>{mesCorto(m)}</th>
                   ))}
-                  <th className={`${th} min-w-[100px] text-right`}>Saldo vencido</th>
-                  <th className={`${th} min-w-[220px]`}>Seguimiento</th>
-                  <th className={`${th} min-w-[200px]`}>Próxima acción</th>
-                  <th className={`${th} min-w-[130px]`}>Responsable</th>
-                  <th className={`${th} min-w-[130px]`}>Para el</th>
+                  <th className={`${th} z-20 bg-ink min-w-[78px] text-right`}>Vencido</th>
+                  <th className={`${th} z-20 bg-ink min-w-[112px]`}>Seguimiento</th>
+                  <th className={`${th} z-20 bg-ink min-w-[132px]`}>Próxima acción</th>
                 </tr>
               </thead>
               <tbody>
@@ -431,15 +431,18 @@ export default function PlanillaPage() {
                         {alerta && <div className="text-[10px] text-[#8A5A0B] mt-0.5">⚠ alerta: {alerta.etiquetaMes}</div>}
                       </td>
                       <td className="px-1.5 py-1.5">
-                        <input value={valor(a, 'inquilinoNombre')} onChange={(e) => editar(a, 'inquilinoNombre', e.target.value)} className={`${inp} ${cambiado(a, 'inquilinoNombre')}`} />
-                      </td>
-                      <td className="px-1.5 py-1.5">
-                        <input value={valor(a, 'inquilinoTelefono')} onChange={(e) => editar(a, 'inquilinoTelefono', e.target.value)} className={`${inp} ${cambiado(a, 'inquilinoTelefono')}`} />
+                        <input title={valor(a, 'inquilinoNombre')} value={valor(a, 'inquilinoNombre')} onChange={(e) => editar(a, 'inquilinoNombre', e.target.value)} className={`${inp} ${cambiado(a, 'inquilinoNombre')}`} />
+                        <input value={valor(a, 'inquilinoTelefono')} onChange={(e) => editar(a, 'inquilinoTelefono', e.target.value)} className={`${inp} mt-1 ${cambiado(a, 'inquilinoTelefono')}`} placeholder="Teléfono" aria-label="Teléfono" />
                       </td>
                       <td className="px-1.5 py-1.5">
                         <select value={valor(a, 'administradorUid')} onChange={(e) => editar(a, 'administradorUid', e.target.value)} className={`${inp} ${cambiado(a, 'administradorUid')}`}>
                           {!a.administradorUid && <option value="">—</option>}
                           {datos.miembros.map((m) => <option key={m.uid} value={m.uid}>{m.nombre}</option>)}
+                        </select>
+                        <select value={valor(a, 'estado')} onChange={(e) => editar(a, 'estado', e.target.value)} className={`${inp} mt-1 ${cambiado(a, 'estado')}`}>
+                          <option value="activo">Activo</option>
+                          <option value="finalizado">Finalizado</option>
+                          <option value="rescindido">Rescindido</option>
                         </select>
                       </td>
                       <td className="px-1.5 py-1.5">
@@ -450,21 +453,27 @@ export default function PlanillaPage() {
                             {esq?.tramos.map((t) => formatoBs(t.monto).replace(/^\S+ /, '')).join(' → ')}
                           </a>
                         )}
-                      </td>
-                      <td className="px-1.5 py-1.5">
-                        <input type="number" min={1} max={28} value={valor(a, 'diaCobro')} onChange={(e) => editar(a, 'diaCobro', e.target.value)} className={`${inp} text-center ${cambiado(a, 'diaCobro')}`} />
+                        <label className="mt-1 flex items-center gap-1 text-[10px] text-inksoft">
+                          día
+                          <input type="number" min={1} max={28} value={valor(a, 'diaCobro')} onChange={(e) => editar(a, 'diaCobro', e.target.value)} className={`${inp} text-center ${cambiado(a, 'diaCobro')}`} />
+                        </label>
                       </td>
                       <td className="px-1.5 py-1.5">
                         <input type="date" value={valor(a, 'fechaFin')} onChange={(e) => editar(a, 'fechaFin', e.target.value)} className={`${inp} ${cambiado(a, 'fechaFin')}`} />
+                        {/^https?:\/\//.test(a.contratoUrl || '') ? (
+                          <button
+                            type="button"
+                            onClick={() => setContrato({ url: a.contratoUrl, titulo: `${a.inquilinoNombre} — ${nombreUni(a.unidadId)}` })}
+                            className="mt-1 w-full px-1.5 py-1 rounded border border-verde bg-white text-xs text-verde font-semibold"
+                          >
+                            Ver contrato
+                          </button>
+                        ) : (
+                          <a href="/alquileres" target="_blank" title="Se sube en Alquileres → Subir contrato firmado" className="mt-1 block text-[10px] text-inksoft underline">
+                            Sin contrato: subirlo
+                          </a>
+                        )}
                       </td>
-                      <td className="px-1.5 py-1.5">
-                        <select value={valor(a, 'estado')} onChange={(e) => editar(a, 'estado', e.target.value)} className={`${inp} ${cambiado(a, 'estado')}`}>
-                          <option value="activo">Activo</option>
-                          <option value="finalizado">Finalizado</option>
-                          <option value="rescindido">Rescindido</option>
-                        </select>
-                      </td>
-
                       {meses.map((m) => {
                         const c = cuotas.find((x: any) => x.mes === m)
                         if (!c) return <td key={m} className="px-1.5 py-1.5 text-center text-[10px] text-inksoft">—</td>
@@ -512,6 +521,10 @@ export default function PlanillaPage() {
                       <td className={`px-2 py-1.5 text-right font-semibold whitespace-nowrap ${saldo > 0 ? 'text-rojo' : 'text-verde'}`}>{saldo > 0 ? formatoBs(saldo) : '✓ al día'}</td>
                       <td className="px-1.5 py-1.5">
                         <textarea value={valor(a, 'seguimiento')} onChange={(e) => editar(a, 'seguimiento', e.target.value)} rows={2} placeholder="Situación, lo que se habló..." className={`${inp} ${cambiado(a, 'seguimiento')}`} />
+                        <select value={valor(a, 'accionResponsable')} onChange={(e) => editar(a, 'accionResponsable', e.target.value)} className={`${inp} mt-1 ${cambiado(a, 'accionResponsable')}`} aria-label="Responsable">
+                          <option value="">Responsable</option>
+                          {datos.miembros.map((m) => <option key={m.uid} value={m.nombre}>{m.nombre}</option>)}
+                        </select>
                         {(a.historialSeguimiento || []).length > 0 && (
                           <details className="mt-0.5">
                             <summary className="text-[10px] text-inksoft cursor-pointer">historial ({a.historialSeguimiento.length})</summary>
@@ -528,19 +541,13 @@ export default function PlanillaPage() {
                           <input type="checkbox" checked={valor(a, 'accionHecha')} onChange={(e) => editar(a, 'accionHecha', e.target.checked)} title="Hecha" className="mt-1.5" disabled={!valor(a, 'proximaAccion')} />
                           <textarea value={valor(a, 'proximaAccion')} onChange={(e) => editar(a, 'proximaAccion', e.target.value)} rows={2} placeholder="Ej: llamar para acordar fecha" className={`${inp} ${cambiado(a, 'proximaAccion')} ${valor(a, 'accionHecha') ? 'line-through text-inksoft' : ''}`} />
                         </div>
-                      </td>
-                      <td className="px-1.5 py-1.5">
-                        <select value={valor(a, 'accionResponsable')} onChange={(e) => editar(a, 'accionResponsable', e.target.value)} className={`${inp} ${cambiado(a, 'accionResponsable')}`}>
-                          <option value="">—</option>
-                          {datos.miembros.map((m) => <option key={m.uid} value={m.nombre}>{m.nombre}</option>)}
-                        </select>
-                      </td>
-                      <td className="px-1.5 py-1.5">
                         <input
                           type="date"
+                          title="Para el"
+                          aria-label="Fecha de la próxima acción"
                           value={valor(a, 'accionFecha')}
                           onChange={(e) => editar(a, 'accionFecha', e.target.value)}
-                          className={`${inp} ${cambiado(a, 'accionFecha')} ${valor(a, 'accionFecha') && valor(a, 'accionFecha') < hoy && !valor(a, 'accionHecha') ? 'text-rojo' : ''}`}
+                          className={`${inp} mt-1 ${cambiado(a, 'accionFecha')} ${valor(a, 'accionFecha') && valor(a, 'accionFecha') < hoy && !valor(a, 'accionHecha') ? 'text-rojo' : ''}`}
                         />
                       </td>
                     </tr>
@@ -561,33 +568,38 @@ export default function PlanillaPage() {
                     <td className="px-1.5 py-1.5">
                       <input value={n.inquilinoNombre} onChange={(e) => editarNueva(n.key, 'inquilinoNombre', e.target.value)} placeholder="Nombre" className={`${inp} bg-white border-verde`} />
                       <input value={n.inquilinoCI} onChange={(e) => editarNueva(n.key, 'inquilinoCI', e.target.value)} placeholder="C.I." className={`${inp} bg-white border-verde mt-1`} />
+                      <input value={n.inquilinoTelefono} onChange={(e) => editarNueva(n.key, 'inquilinoTelefono', e.target.value)} placeholder="Teléfono" className={`${inp} bg-white border-verde mt-1`} />
                     </td>
-                    <td className="px-1.5 py-1.5"><input value={n.inquilinoTelefono} onChange={(e) => editarNueva(n.key, 'inquilinoTelefono', e.target.value)} className={`${inp} bg-white border-verde`} /></td>
                     <td className="px-1.5 py-1.5">
                       <select value={n.administradorUid} onChange={(e) => editarNueva(n.key, 'administradorUid', e.target.value)} className={`${inp} bg-white border-verde`}>
                         <option value="">—</option>
                         {datos.miembros.map((m) => <option key={m.uid} value={m.uid}>{m.nombre}</option>)}
                       </select>
                     </td>
-                    <td className="px-1.5 py-1.5"><input type="number" value={n.canon} onChange={(e) => editarNueva(n.key, 'canon', e.target.value)} className={`${inp} bg-white border-verde text-right`} /></td>
-                    <td className="px-1.5 py-1.5"><input type="number" value={n.diaCobro} onChange={(e) => editarNueva(n.key, 'diaCobro', e.target.value)} className={`${inp} bg-white border-verde text-center`} /></td>
+                    <td className="px-1.5 py-1.5">
+                      <input type="number" value={n.canon} onChange={(e) => editarNueva(n.key, 'canon', e.target.value)} placeholder="Canon" className={`${inp} bg-white border-verde text-right`} />
+                      <label className="mt-1 flex items-center gap-1 text-[10px] text-inksoft">
+                        día
+                        <input type="number" value={n.diaCobro} onChange={(e) => editarNueva(n.key, 'diaCobro', e.target.value)} className={`${inp} bg-white border-verde text-center`} />
+                      </label>
+                    </td>
                     <td className="px-1.5 py-1.5">
                       <div className="text-[10px] text-inksoft">inicio</div>
                       <input type="date" value={n.fechaInicio} onChange={(e) => editarNueva(n.key, 'fechaInicio', e.target.value)} className={`${inp} bg-white border-verde`} />
                       <div className="text-[10px] text-inksoft mt-1">fin</div>
                       <input type="date" value={n.fechaFin} onChange={(e) => editarNueva(n.key, 'fechaFin', e.target.value)} className={`${inp} bg-white border-verde`} />
                     </td>
-                    <td className="px-1.5 py-1.5">
-                      <button onClick={() => setNuevas((p) => p.filter((x) => x.key !== n.key))} className="text-[11px] text-rojo underline">Quitar</button>
+                    <td colSpan={meses.length + 3} className="px-2 py-1.5 text-[11px] text-inksoft">
+                      Se crea al guardar. El plan de pago empieza con canon fijo; si es escalonado, ajustalo después en Alquileres.
+                      <div className="mt-1"><button onClick={() => setNuevas((p) => p.filter((x) => x.key !== n.key))} className="text-[11px] text-rojo underline">Quitar</button></div>
                     </td>
-                    <td colSpan={meses.length + 5} className="px-2 py-1.5 text-[11px] text-inksoft">Se crea al guardar. El plan de pago empieza con canon fijo; si es escalonado, ajustalo después en Alquileres.</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr className="bg-ink text-white font-semibold">
                   <td className="px-2 py-2 sticky left-0 z-10 bg-ink">Totales ({filasVisibles.length})</td>
-                  <td colSpan={7} />
+                  <td colSpan={4} />
                   {totales.map((t) => (
                     <td key={t.m} className="px-2 py-2 text-center whitespace-nowrap">
                       <div>{formatoBs(t.cobrado)}</div>
@@ -595,7 +607,7 @@ export default function PlanillaPage() {
                     </td>
                   ))}
                   <td className="px-2 py-2 text-right whitespace-nowrap">{formatoBs(filasVisibles.reduce((s, f) => s + saldoDe(f.a.id, f.cuotas), 0))}</td>
-                  <td colSpan={4} />
+                  <td colSpan={2} />
                 </tr>
               </tfoot>
             </table>
@@ -622,6 +634,7 @@ export default function PlanillaPage() {
           </div>
         </>
       )}
+      {contrato && <VisorContrato url={contrato.url} titulo={contrato.titulo} onCerrar={() => setContrato(null)} />}
     </PaginaProtegida>
   )
 }

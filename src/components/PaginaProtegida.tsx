@@ -27,9 +27,9 @@ export function PaginaProtegida({ children, ancho = false }: { children: React.R
 
   return (
     <div>
-      <Header />
+      <Header ancho={ancho} />
       <AvisoEspacioPersonal />
-      <div className={`${ancho ? 'max-w-[1600px]' : 'max-w-[880px]'} mx-auto px-5 py-8 print:max-w-none print:p-0`}>{children}</div>
+      <div className={`${ancho ? 'max-w-[1600px] px-3 py-5' : 'max-w-[880px] px-5 py-8'} mx-auto print:max-w-none print:p-0`}>{children}</div>
     </div>
   )
 }

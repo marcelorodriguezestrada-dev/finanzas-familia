@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { PaginaProtegida } from '@/components/PaginaProtegida'
+import { SolapasPlanilla } from '@/components/SolapasPlanilla'
 import { VisorContrato } from '@/components/VisorContrato'
 import { formatoBs, fechaCorta, esquemaDeAlquiler, redondear } from '@/lib/esquemaPago'
 import { estadoCuotas } from '@/lib/cobros'
@@ -328,6 +329,7 @@ export default function PlanillaPage() {
 
   return (
     <PaginaProtegida ancho>
+      <SolapasPlanilla activa="cobros" />
       <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
         <div>
           <div className="font-display text-xl font-bold text-ink mb-1">Planilla de alquileres</div>

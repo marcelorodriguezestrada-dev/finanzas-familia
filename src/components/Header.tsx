@@ -57,7 +57,7 @@ export function Header({ ancho = false }: { ancho?: boolean }) {
               key={l.href}
               href={l.href}
               className={`px-2.5 py-1.5 rounded-md font-body text-[13px] whitespace-nowrap ${
-                pathname === l.href ? 'bg-white/15 text-white font-semibold' : 'text-white/70'
+                pathname === l.href || (l.href === '/planilla' && pathname === '/planilla-anual') ? 'bg-white/15 text-white font-semibold' : 'text-white/70'
               }`}
             >
               {l.label}

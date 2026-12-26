@@ -1,0 +1,404 @@
+'use client'
+
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useAuth } from '@/lib/auth'
+import { PaginaProtegida } from '@/components/PaginaProtegida'
+import { SolapasPlanilla } from '@/components/SolapasPlanilla'
+import { formatoBs, redondear } from '@/lib/esquemaPago'
+import { mesDeCobro } from '@/lib/cobros'
+import { aCSV, descargarArchivo, norm } from '@/lib/planilla'
+import { MESES_ANIO, mesCortoDe, FilaAnual, montoEscrito, pagadoEn, totalFila, armarFilas, contratoParecido, leerPlanillaPegada, sumarPegadas } from '@/lib/planillaAnual'
+
+// Planilla del año completo: una fila por inquilino y una columna por mes,
+// con o sin contrato, para ver el balance general del año.
+
+const num = (n: number) => formatoBs(n, false)
+const CAMPOS = ['ubicacion', 'propiedad', 'nombre'] as const
+
+export default function PlanillaAnualPage() {
+  const { obtenerToken } = useAuth()
+  const hoy = new Date()
+  const anioHoy = String(hoy.getFullYear())
+  const mesHoy = String(hoy.getMonth() + 1).padStart(2, '0')
+
+  const [anio, setAnio] = useState(anioHoy)
+  const [filas, setFilas] = useState<FilaAnual[] | null>(null)
+  const [original, setOriginal] = useState<FilaAnual[]>([])
+  const [borradas, setBorradas] = useState<string[]>([])
+  const [movimientos, setMovimientos] = useState<any[]>([])
+  const [alquilerIds, setAlquilerIds] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [mensaje, setMensaje] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [pegando, setPegando] = useState(false)
+  const [texto, setTexto] = useState('')
+
+  async function pedir(ruta: string) {
+    const token = await obtenerToken()
+    const d = await fetch(ruta, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json())
+    if (d.error) throw new Error(d.error)
+    return d
+  }
+  async function leerAnio(a: string) {
+    const [g, alq, p, u, m] = await Promise.all([`/api/planilla-anual?anio=${a}`, '/api/alquileres', '/api/propiedades', '/api/unidades', '/api/movimientos'].map(pedir))
+    const alquileres = alq.alquileres || []
+    return { alquileres, movimientos: m.movimientos || [], filas: armarFilas(a, { guardadas: g.filas || [], alquileres, propiedades: p.propiedades || [], unidades: u.unidades || [], movimientos: m.movimientos || [] }) }
+  }
+  async function cargar(a: string, vigente = () => true) {
+    try {
+      const d = await leerAnio(a)
+      if (!vigente()) return
+      setFilas(d.filas)
+      setOriginal(d.filas)
+      setBorradas([])
+      setMovimientos(d.movimientos)
+      setAlquilerIds(d.alquileres.map((x: any) => x.id))
+    } catch (err: any) {
+      if (vigente()) setError(err.message || 'No se pudieron cargar los datos.')
+    }
+  }
+  useEffect(() => {
+    let activo = true
+    setFilas(null)
+    setError('')
+    cargar(anio, () => activo)
+    return () => {
+      activo = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anio])
+
+  // Qué cambió en cada fila respecto de lo guardado.
+  const pendientes = useMemo(() => {
+    const out: { fila: FilaAnual; cambios: any; cantidad: number }[] = []
+    for (const f of filas || []) {
+      const o = original.find((x) => x.key === f.key)
+      const cambios: any = {}
+      if (!f.alquilerId) {
+        for (const c of CAMPOS) if (f[c] !== (o?.[c] ?? '')) cambios[c] = f[c]
+        if (f.canon !== (o?.canon ?? '')) cambios.canon = montoEscrito(f.canon)
+      }
+      const meses: Record<string, number | null | undefined> = {}
+      for (const m of MESES_ANIO) if ((f.meses[m] ?? '') !== (o?.meses[m] ?? '')) meses[m] = montoEscrito(f.meses[m])
+      if (Object.keys(meses).length) cambios.meses = meses
+      const cantidad = Object.keys(cambios).filter((k) => k !== 'meses').length + Object.keys(meses).length
+      if (cantidad) out.push({ fila: f, cambios, cantidad })
+    }
+    return out
+  }, [filas, original])
+  const cantCambios = pendientes.reduce((s, p) => s + p.cantidad, 0) + borradas.length
+
+  useEffect(() => {
+    const aviso = (e: BeforeUnloadEvent) => {
+      if (cantCambios > 0) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', aviso)
+    return () => window.removeEventListener('beforeunload', aviso)
+  }, [cantCambios])
+
+  function editar(key: string, cambios: Partial<FilaAnual>) {
+    setMensaje('')
+    setError('')
+    setFilas((p) => p!.map((f) => (f.key === key ? { ...f, ...cambios } : f)))
+  }
+  const editarMes = (f: FilaAnual, m: string, v: string) => editar(f.key, { meses: { ...f.meses, [m]: v } })
+
+  // Completa con el monto mensual los meses vacíos (hasta el mes actual).
+  const mesesPasados = MESES_ANIO.filter((m) => `${anio}-${m}` <= `${anioHoy}-${mesHoy}`)
+  function completar(f: FilaAnual) {
+    const meses = { ...f.meses }
+    for (const m of mesesPasados) if (!f.fijos[m] && !(meses[m] ?? '').trim()) meses[m] = f.canon
+    editar(f.key, { meses })
+  }
+
+  function agregar() {
+    setFilas((p) => [...p!, { key: `n${Date.now()}`, id: null, alquilerId: null, ubicacion: '', propiedad: '', nombre: '', canon: '', meses: {}, fijos: {} }])
+  }
+  function quitar(f: FilaAnual) {
+    if (f.id && !confirm(`¿Quitar a ${f.nombre || f.propiedad || 'esta fila'} de ${anio}? Se borra al guardar.`)) return
+    setFilas((p) => p!.filter((x) => x.key !== f.key))
+    if (f.id) setBorradas((p) => [...p, f.id!])
+  }
+  function leerPegado() {
+    setError('')
+    const r = leerPlanillaPegada(texto)
+    if (r.error) return setError(r.error)
+    const s = sumarPegadas(filas!, r.filas, `p${Date.now()}`)
+    setFilas(s.filas)
+    setMensaje(`${s.nuevas} filas nuevas${s.actualizadas ? `, ${s.actualizadas} actualizadas` : ''}${s.aContrato ? `, ${s.aContrato} reconocidas en su fila con contrato` : ''}. Revisá y tocá "Guardar cambios".`)
+    setTexto('')
+    setPegando(false)
+  }
+  async function traerAnterior() {
+    setError('')
+    try {
+      const previas = (await leerAnio(String(Number(anio) - 1))).filas
+      if (!previas.length) return setMensaje(`No hay inquilinos cargados en ${Number(anio) - 1}.`)
+      const ids = new Set(filas!.map((f) => f.alquilerId).filter(Boolean))
+      const s = sumarPegadas(filas!, previas.filter((f) => !ids.has(f.alquilerId)).map(({ ubicacion, propiedad, nombre, canon }) => ({ ubicacion, propiedad, nombre, canon, meses: {} })), `c${Date.now()}`)
+      setFilas(s.filas)
+      setMensaje(s.nuevas ? `${s.nuevas} inquilinos traídos de ${Number(anio) - 1}, con los meses vacíos.` : 'Ya estaban todos.')
+    } catch (err: any) {
+      setError(err.message)
+    }
+  }
+
+  async function guardar() {
+    setError('')
+    setMensaje('')
+    for (const { fila: f, cambios } of pendientes) {
+      const quien = f.nombre || f.propiedad || 'una fila nueva'
+      if (!f.alquilerId && !f.nombre.trim() && !f.propiedad.trim()) return setError('Hay una fila sin nombre ni propiedad: completala o quitala.')
+      if ('canon' in cambios && cambios.canon === undefined) return setError(`${quien}: el monto mensual no es un número.`)
+      const mal = Object.keys(cambios.meses || {}).find((m) => cambios.meses[m] === undefined)
+      if (mal) return setError(`${quien}: lo escrito en ${mesCortoDe(mal)} no es un número.`)
+    }
+    setGuardando(true)
+    try {
+      const token = await obtenerToken()
+      const d = await fetch('/api/planilla-anual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ anio, borrar: borradas, guardar: pendientes.map(({ fila, cambios }) => ({ id: fila.id, alquilerId: fila.alquilerId, ...cambios })) }),
+      }).then((r) => r.json())
+      if (d.error) throw new Error(d.error)
+      await cargar(anio)
+      setMensaje('✓ Guardado.')
+    } catch (err: any) {
+      setError(err.message || 'No se pudo guardar.')
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  // ---- Balance del año
+  const lista = filas || []
+  const cobrado = MESES_ANIO.map((m) => redondear(lista.reduce((s, f) => s + (pagadoEn(f, m) || 0), 0)))
+  const delAnio = movimientos.filter((m) => m.propiedadId || m.alquilerId || m.deudaId)
+  const gastos = MESES_ANIO.map((mm) => redondear(delAnio.filter((m) => m.tipo === 'gasto' && String(m.fecha || '').startsWith(`${anio}-${mm}`)).reduce((s, m) => s + Number(m.monto || 0), 0)))
+  const suma = (l: number[]) => redondear(l.reduce((s, n) => s + n, 0))
+  // Alquileres cargados sin elegir inquilino: no se sabe de qué fila son.
+  const sinInquilino = redondear(movimientos.filter((m) => m.tipo === 'ingreso' && m.categoria === 'Alquiler' && !alquilerIds.includes(m.alquilerId) && mesDeCobro(m).startsWith(anio)).reduce((s, m) => s + Number(m.monto || 0), 0))
+  const porUbicacion = new Map<string, { nombre: string; total: number }>()
+  for (const f of lista) {
+    const k = norm(f.ubicacion)
+    const u = porUbicacion.get(k) || { nombre: f.ubicacion.trim() || 'Sin ubicación', total: 0 }
+    u.total = redondear(u.total + totalFila(f))
+    porUbicacion.set(k, u)
+  }
+
+  function exportar() {
+    const enc = ['Ubicación', 'Propiedad', 'Nombre', 'Mensual', ...MESES_ANIO.map(mesCortoDe), `Total ${anio}`]
+    const cuerpo = lista.map((f) => [f.ubicacion, f.propiedad, f.nombre, montoEscrito(f.canon) ?? '', ...MESES_ANIO.map((m) => pagadoEn(f, m) ?? ''), totalFila(f)])
+    const pie = (t: string, l: number[]) => [t, '', '', '', ...l, suma(l)]
+    descargarArchivo(`alquileres-${anio}.csv`, aCSV([enc, ...cuerpo, pie('Cobrado', cobrado), pie('Gastos', gastos), pie('Queda', cobrado.map((c, i) => redondear(c - gastos[i])))]))
+  }
+
+  // Enter baja a la celda de abajo, como en una planilla.
+  function bajar(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const col = e.currentTarget.dataset.col
+    const celdas = Array.from(document.querySelectorAll<HTMLInputElement>(`input[data-col="${col}"]`))
+    const sig = celdas[celdas.indexOf(e.currentTarget) + (e.shiftKey ? -1 : 1)]
+    sig?.focus()
+    sig?.select()
+  }
+
+  const th = 'px-1 py-2 font-semibold whitespace-nowrap sticky top-0 z-20 bg-ink'
+  const inp = 'w-full px-1 py-1 rounded border font-body text-xs text-ink'
+  const color = (f: FilaAnual, campo: (x: FilaAnual) => string) => (campo(f) !== (original.filter((x) => x.key === f.key).map(campo)[0] ?? '') ? 'border-ocre bg-[#FFF3C4]' : 'border-line bg-white')
+  const anios = Array.from({ length: 8 }, (_, i) => String(Number(anioHoy) + 1 - i))
+  const botonSec = 'min-h-[38px] px-3 rounded-lg border border-line bg-white font-body text-xs text-ink'
+
+  return (
+    <PaginaProtegida ancho>
+      <SolapasPlanilla activa="anual" />
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <div className="font-display text-xl font-bold text-ink">Alquileres del año</div>
+            <select
+              aria-label="Año"
+              value={anio}
+              onChange={(e) => {
+                if (cantCambios && !confirm('Hay cambios sin guardar. ¿Cambiar de año y perderlos?')) return
+                setMensaje('')
+                setAnio(e.target.value)
+              }}
+              className="px-2 py-1 rounded border border-line bg-white font-body text-sm font-semibold text-ink"
+            >
+              {anios.map((a) => <option key={a}>{a}</option>)}
+            </select>
+          </div>
+          <div className="font-body text-xs text-inksoft max-w-2xl">
+            Escribí lo que pagó cada uno en cada mes, tenga o no contrato. Vacío = sin dato; 0 = no pagó. Nada se guarda hasta tocar "Guardar cambios".
+          </div>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          <button onClick={exportar} disabled={!filas} className={botonSec}>Descargar Excel (CSV)</button>
+          <button onClick={guardar} disabled={!cantCambios || guardando} className="min-h-[38px] px-4 rounded-lg bg-verde text-white font-body text-sm font-semibold disabled:opacity-50">
+            {guardando ? 'Guardando...' : `Guardar cambios${cantCambios ? ` (${cantCambios})` : ''}`}
+          </button>
+        </div>
+      </div>
+
+      {error && <div role="alert" className="border border-rojo bg-rojosoft rounded-lg px-3 py-2 mb-3 font-body text-xs text-rojo">{error}</div>}
+      {mensaje && <div role="status" className="border border-verde bg-verdesoft rounded-lg px-3 py-2 mb-3 font-body text-xs text-verde">{mensaje}</div>}
+      {!filas && !error && <div className="font-body text-sm text-inksoft">Cargando...</div>}
+
+      {filas && (
+        <>
+          <div className="grid grid-cols-3 gap-3 mb-3 max-w-2xl">
+            {[
+              { t: `Cobrado en ${anio}`, v: suma(cobrado), c: 'text-verde' },
+              { t: 'Gastos de los inmuebles', v: suma(gastos), c: 'text-rojo' },
+              { t: 'Queda', v: redondear(suma(cobrado) - suma(gastos)), c: suma(cobrado) >= suma(gastos) ? 'text-verde' : 'text-rojo' },
+            ].map((x) => (
+              <div key={x.t} className="bg-white border border-line rounded-xl px-3 py-2">
+                <div className="font-body text-[11px] text-inksoft">{x.t}</div>
+                <div className={`font-display text-lg font-bold ${x.c}`}>{formatoBs(x.v)}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="overflow-auto max-h-[85vh] border border-line rounded-xl bg-panel">
+            <table className="border-collapse font-body text-xs min-w-full">
+              <thead>
+                <tr className="text-white text-left">
+                  <th className={`${th} min-w-[104px]`}>Ubicación</th>
+                  <th className={`${th} min-w-[92px]`}>Propiedad</th>
+                  <th className={`${th} left-0 !z-30 min-w-[122px]`}>Nombre</th>
+                  <th className={`${th} min-w-[56px] text-right`}>Mensual</th>
+                  {MESES_ANIO.map((m) => <th key={m} className={`${th} min-w-[54px] text-center ${`${anio}-${m}` === `${anioHoy}-${mesHoy}` ? '!bg-[#2F4A3C]' : ''}`}>{mesCortoDe(m)}</th>)}
+                  <th className={`${th} min-w-[68px] text-right`}>Total</th>
+                  <th className={`${th} min-w-[66px]`} />
+                </tr>
+              </thead>
+              <tbody>
+                {filas.length === 0 && (
+                  <tr><td colSpan={18} className="px-3 py-6 text-center text-inksoft">Todavía no hay nada en {anio}. Agregá inquilinos, pegá tu planilla o traé los del año anterior.</td></tr>
+                )}
+                {filas.map((f, i) => {
+                  const fondo = i % 2 ? 'bg-panelalt' : 'bg-white'
+                  const doble = !f.alquilerId && f.nombre ? contratoParecido(f, filas) : null
+                  const quien = f.nombre || f.propiedad || 'fila nueva'
+                  return (
+                    <tr key={f.key} className={`${fondo} border-t border-line`}>
+                      {CAMPOS.map((c) => (
+                        <td key={c} className={`px-1 py-1 ${c === 'nombre' ? `sticky left-0 z-10 ${fondo}` : ''}`}>
+                          {f.alquilerId ? (
+                            <div className={`px-1 text-ink max-w-[150px] ${c === 'nombre' ? 'font-semibold' : ''}`}>
+                              {f[c] || '—'}
+                              {c === 'nombre' && <div className="text-[10px] font-normal text-verde">con contrato</div>}
+                            </div>
+                          ) : (
+                            <input data-col={c} onKeyDown={bajar} aria-label={`${{ ubicacion: 'Ubicación', propiedad: 'Propiedad', nombre: 'Nombre' }[c]} de ${quien}`} title={f[c]} value={f[c]} onChange={(e) => editar(f.key, { [c]: e.target.value })} className={`${inp} ${color(f, (x) => x[c])}`} />
+                          )}
+                          {c === 'nombre' && doble && <div className="text-[10px] text-rojo">¿Es {doble.nombre}? Ya tiene su fila</div>}
+                        </td>
+                      ))}
+                      <td className="px-1 py-1 text-right">
+                        {f.alquilerId ? num(Number(f.canon) || 0) : <input data-col="canon" onKeyDown={bajar} inputMode="decimal" aria-label={`Mensual de ${quien}`} value={f.canon} onChange={(e) => editar(f.key, { canon: e.target.value })} className={`${inp} text-right ${color(f, (x) => x.canon)}`} />}
+                      </td>
+                      {MESES_ANIO.map((m) => {
+                        const fijo = f.fijos[m]
+                        if (fijo) {
+                          const futuro = `${anio}-${m}` > `${anioHoy}-${mesHoy}`
+                          const c = fijo.pagado > 0 && fijo.pagado >= fijo.corresponde - 0.009 ? 'bg-[#E8F3EC] text-verde' : fijo.pagado > 0 ? 'bg-[#FBF4E4] text-ink' : futuro ? 'text-inksoft' : 'bg-[#FBEDEA] text-rojo'
+                          return (
+                            <td key={m} className="px-0.5 py-1">
+                              <a href="/planilla" title={`Según contrato: ${formatoBs(fijo.corresponde)}. Se carga en "Cobros por contrato".`} className={`block rounded px-1 py-1 text-right ${c}`}>
+                                {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
+                              </a>
+                            </td>
+                          )
+                        }
+                        const v = f.meses[m] ?? ''
+                        return (
+                          <td key={m} className="px-0.5 py-1">
+                            <input
+                              data-col={m}
+                              onKeyDown={bajar}
+                              inputMode="decimal"
+                              aria-label={`${mesCortoDe(m)} de ${quien}`}
+                              value={v}
+                              onChange={(e) => editarMes(f, m, e.target.value)}
+                              className={`${inp} text-right ${montoEscrito(v) === undefined ? 'border-rojo bg-rojosoft' : color(f, (x) => x.meses[m] ?? '')} ${montoEscrito(v) === 0 ? '!text-rojo' : ''}`}
+                            />
+                          </td>
+                        )
+                      })}
+                      <td className="px-1 py-1 text-right font-semibold text-ink whitespace-nowrap">{num(totalFila(f))}</td>
+                      <td className="px-1 py-1 text-[11px] whitespace-nowrap">
+                        {(montoEscrito(f.canon) || 0) > 0 && mesesPasados.some((m) => !f.fijos[m] && !(f.meses[m] ?? '').trim()) && (
+                          <button onClick={() => completar(f)} title="Llena los meses vacíos, hasta el actual, con el monto mensual" className="block text-verde underline">Completar</button>
+                        )}
+                        {!f.alquilerId && <button onClick={() => quitar(f)} className="block text-rojo underline">Quitar</button>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+              <tfoot>
+                {[
+                  { t: `Cobrado (${filas.length})`, l: cobrado },
+                  { t: 'Gastos', l: gastos },
+                  { t: 'Queda', l: cobrado.map((c, i) => redondear(c - gastos[i])) },
+                ].map((r) => (
+                  <tr key={r.t} className="bg-ink text-white font-semibold">
+                    <td colSpan={2} />
+                    <td className="px-2 py-1.5 sticky left-0 z-10 bg-ink">{r.t}</td>
+                    <td />
+                    {r.l.map((n, i) => <td key={i} className="px-1 py-1.5 text-right whitespace-nowrap">{n ? num(n) : '—'}</td>)}
+                    <td className="px-1 py-1.5 text-right whitespace-nowrap">{num(suma(r.l))}</td>
+                    <td />
+                  </tr>
+                ))}
+              </tfoot>
+            </table>
+          </div>
+
+          <div className="flex gap-2 flex-wrap mt-3">
+            <button onClick={agregar} className="min-h-[38px] px-3 rounded-lg border border-verde bg-white font-body text-xs text-verde font-semibold">+ Agregar inquilino</button>
+            <button onClick={() => setPegando((v) => !v)} className={botonSec}>{pegando ? 'Cerrar' : 'Pegar desde Google Sheets o Excel'}</button>
+            <button onClick={traerAnterior} className={botonSec}>Traer inquilinos de {Number(anio) - 1}</button>
+          </div>
+          {pegando && (
+            <div className="mt-2 bg-panel border border-line rounded-xl p-3">
+              <div className="font-body text-[11px] text-inksoft mb-1">
+                Copiá la tabla con su fila de títulos (ubicación, propiedad, nombre, monto mensual, enero, febrero...) y pegala acá. Va a quedar en <b>{anio}</b>. Si la columna "año" tiene montos, se toma como el monto mensual.
+              </div>
+              <textarea aria-label="Tabla copiada" value={texto} onChange={(e) => setTexto(e.target.value)} rows={5} className="w-full px-3 py-2 rounded-lg border border-line font-body text-xs" />
+              <button onClick={leerPegado} disabled={!texto.trim()} className="mt-1 px-3 py-1.5 rounded-lg bg-ink text-white font-body text-xs font-semibold disabled:opacity-50">Agregar a la planilla</button>
+            </div>
+          )}
+
+          {porUbicacion.size > 0 && (
+            <div className="mt-5 max-w-sm bg-white border border-line rounded-xl px-4 py-3 font-body text-xs">
+              <div className="font-semibold text-ink mb-1">Cobrado por ubicación en {anio}</div>
+              <div className="grid grid-cols-[1fr_auto] gap-y-1">
+                {[...porUbicacion.entries()].map(([k, u]) => (
+                  <Fragment key={k}>
+                    <span className="text-inksoft">{u.nombre}</span>
+                    <span className="text-right font-semibold text-ink">{formatoBs(u.total)}</span>
+                  </Fragment>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="font-body text-[11px] text-inksoft mt-4 leading-relaxed max-w-3xl">
+            <b>Con contrato:</b> aparecen solos, y los meses con color salen de "Cobros por contrato", donde se cargan. Los meses anteriores al contrato se escriben acá.{' '}
+            <b>Gastos:</b> son los de "Ingresos y gastos" que tienen una propiedad elegida.{' '}
+            <b>Ojo:</b> lo que escribís en esta planilla no se suma al Balance mensual ni al Dashboard.
+            {sinInquilino > 0 && <> En "Ingresos y gastos" hay {formatoBs(sinInquilino)} de alquileres de {anio} sin inquilino asociado: no están sumados acá, así que si faltan, escribilos en su fila.</>}
+          </div>
+        </>
+      )}
+    </PaginaProtegida>
+  )
+}

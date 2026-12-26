@@ -35,7 +35,7 @@ export function descargarArchivo(nombre: string, contenido: string, tipo = 'text
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const norm = (s: any) =>
+export const norm = (s: any) =>
   String(s ?? '')
     .toLowerCase()
     .normalize('NFD')

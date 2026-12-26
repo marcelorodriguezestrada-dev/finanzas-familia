@@ -4,11 +4,12 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { PaginaProtegida } from '@/components/PaginaProtegida'
 import { CambiarMonto } from '@/components/CambiarMonto'
+import { CorregirCobro } from '@/components/CorregirCobro'
 import { RegistrarCobro } from '@/components/RegistrarCobro'
 import { VisorContrato } from '@/components/VisorContrato'
 import { SolapasPlanilla } from '@/components/SolapasPlanilla'
 import { fechaCorta, formatoBs, redondear } from '@/lib/esquemaPago'
-import { mesDeCobro } from '@/lib/cobros'
+import { esCobroDeAlquiler, mesDeCobro } from '@/lib/cobros'
 import { aCSV, descargarArchivo, norm } from '@/lib/planilla'
 import { MESES_ANIO, mesCortoDe, FilaAnual, montoEscrito, pagadoEn, totalFila, armarFilas, contratoParecido, leerPlanillaPegada, sumarPegadas } from '@/lib/planillaAnual'
 
@@ -19,6 +20,7 @@ const num = (n: number) => formatoBs(n, false)
 // "Bs 2.300" o, si es escalonado, "Bs 2.300 (3 meses), después Bs 2.500"
 const montoContrato = (tramos: { monto: number; meses: number | null }[]) =>
   tramos.map((t) => `${formatoBs(t.monto)}${t.meses && tramos.length > 1 ? ` (${t.meses} ${t.meses === 1 ? 'mes' : 'meses'})` : ''}`).join(', después ') || '—'
+const tituloVentana = { monto: 'Cambiar monto', cobro: 'Registrar cobro', corregir: 'Corregir cobro' }
 const CAMPOS = ['ubicacion', 'propiedad', 'nombre'] as const
 
 export default function PlanillaAnualPage() {
@@ -40,7 +42,7 @@ export default function PlanillaAnualPage() {
   const [texto, setTexto] = useState('')
   const [viendo, setViendo] = useState<FilaAnual | null>(null)
   // Ventana abierta: cambiar el monto del contrato o registrar un cobro.
-  const [ventana, setVentana] = useState<{ tipo: 'monto' | 'cobro'; alquilerId: string; mes: string } | null>(null)
+  const [ventana, setVentana] = useState<{ tipo: 'monto' | 'cobro' | 'corregir'; alquilerId: string; mes: string } | null>(null)
 
   async function pedir(ruta: string) {
     const token = await obtenerToken()
@@ -362,9 +364,13 @@ export default function PlanillaAnualPage() {
                                 <button type="button" onClick={() => setVentana({ tipo: 'cobro', alquilerId: f.alquilerId!, mes: `${anio}-${m}` })} aria-label={`Cargar cobro de ${mesCortoDe(m)} de ${quien}`} title={`Corresponden ${formatoBs(fijo.corresponde)}. Tocá para cargar lo que pagó.`} className={`block w-full rounded border border-line px-1 py-1 text-right underline ${c}`}>
                                   {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
                                 </button>
+                              ) : fijo.pagado > 0 ? (
+                                <button type="button" onClick={() => setVentana({ tipo: 'corregir', alquilerId: f.alquilerId!, mes: `${anio}-${m}` })} aria-label={`Corregir cobro de ${mesCortoDe(m)} de ${quien}`} title="Cobrado. Tocá para corregir o borrar el pago." className={`block w-full rounded border border-line px-1 py-1 text-right underline ${c}`}>
+                                  {num(fijo.pagado)}
+                                </button>
                               ) : (
-                                <div title={fijo.pagado > 0 ? 'Cobrado. Para corregirlo, borrá el cobro en Ingresos y gastos.' : `Corresponden ${formatoBs(fijo.corresponde)}.`} className={`rounded px-1 py-1 text-right ${c}`}>
-                                  {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
+                                <div title={`Corresponden ${formatoBs(fijo.corresponde)}.`} className={`rounded px-1 py-1 text-right ${c}`}>
+                                  {futuro ? '·' : '0'}
                                 </div>
                               )}
                             </td>
@@ -445,7 +451,7 @@ export default function PlanillaAnualPage() {
           )}
 
           <div className="font-body text-[11px] text-inksoft mt-4 leading-relaxed max-w-3xl">
-            <b>Con contrato:</b> aparecen solos. Tocá el monto mensual para cambiarlo desde el mes que elijas, y un mes con color para cargar lo que pagó: esos dos cambios se guardan en el momento y el cobro sí suma en el Balance. Los meses anteriores al contrato se escriben directo.{' '}
+            <b>Con contrato:</b> aparecen solos. Tocá el monto mensual para cambiarlo desde el mes que elijas, y un mes con color para cargar o corregir lo que pagó: eso se guarda en el momento y el cobro sí suma en el Balance. Los meses anteriores al contrato se escriben directo.{' '}
             <b>Gastos:</b> son los de "Ingresos y gastos" que tienen una propiedad elegida.{' '}
             <b>Ojo:</b> lo que escribís en las celdas blancas no se suma al Balance mensual ni al Dashboard.
             {sinInquilino > 0 && <> En "Ingresos y gastos" hay {formatoBs(sinInquilino)} de alquileres de {anio} sin inquilino asociado: no están sumados acá, así que si faltan, escribilos en su fila.</>}
@@ -454,15 +460,22 @@ export default function PlanillaAnualPage() {
       )}
       {ventana && alquilerVentana && (
         <div className="fixed inset-0 z-50 bg-black/60 p-3 flex items-center justify-center" onKeyDown={(e) => e.key === 'Escape' && setVentana(null)}>
-          <div role="dialog" aria-modal="true" aria-label={ventana.tipo === 'monto' ? 'Cambiar monto' : 'Registrar cobro'} className="bg-white rounded-xl w-full max-w-[560px] max-h-full overflow-auto p-4">
+          <div role="dialog" aria-modal="true" aria-label={tituloVentana[ventana.tipo]} className="bg-white rounded-xl w-full max-w-[560px] max-h-full overflow-auto p-4">
             <div className="flex items-start justify-between gap-3 mb-3">
-              <div className="font-body text-sm font-semibold text-ink">{ventana.tipo === 'monto' ? 'Cambiar monto' : 'Registrar cobro'} · {alquilerVentana.inquilinoNombre}</div>
+              <div className="font-body text-sm font-semibold text-ink">{tituloVentana[ventana.tipo]} · {alquilerVentana.inquilinoNombre}</div>
               <button type="button" autoFocus={ventana.tipo === 'cobro'} onClick={() => setVentana(null)} aria-label="Cerrar ventana" className="px-2 font-body text-sm text-inksoft">✕</button>
             </div>
             {ventana.tipo === 'monto' ? (
-              <CambiarMonto alquiler={alquilerVentana} movimientos={movimientos} onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+              <CambiarMonto alquiler={alquilerVentana} mesInicial={ventana.mes} movimientos={movimientos} onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+            ) : ventana.tipo === 'corregir' ? (
+              <CorregirCobro alquiler={alquilerVentana} mes={ventana.mes} movimientos={movimientos} onListo={contratoActualizado} onCambiarMensual={() => setVentana({ ...ventana, tipo: 'monto' })} onCancelar={() => setVentana(null)} />
             ) : (
-              <RegistrarCobro alquilerIdInicial={ventana.alquilerId} mesInicial={ventana.mes} bloquearAlquiler onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+              <>
+                {movimientos.some((m) => esCobroDeAlquiler(m, ventana.alquilerId) && mesDeCobro(m) === ventana.mes) && (
+                  <button type="button" onClick={() => setVentana({ ...ventana, tipo: 'corregir' })} className="mb-3 font-body text-xs text-ink underline">Corregir o borrar lo que ya está cargado en este mes</button>
+                )}
+                <RegistrarCobro alquilerIdInicial={ventana.alquilerId} mesInicial={ventana.mes} bloquearAlquiler onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+              </>
             )}
           </div>
         </div>

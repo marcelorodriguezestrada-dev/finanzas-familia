@@ -8,7 +8,7 @@ import { montoEscrito } from '@/lib/planillaAnual'
 
 // Cambia el monto mensual de un alquiler con contrato desde un mes: las
 // cuotas anteriores quedan como estaban.
-export function CambiarMonto({ alquiler, movimientos, onListo, onCancelar }: { alquiler: any; movimientos: any[]; onListo: (mensaje: string) => void; onCancelar: () => void }) {
+export function CambiarMonto({ alquiler, mesInicial, movimientos, onListo, onCancelar }: { alquiler: any; mesInicial?: string; movimientos: any[]; onListo: (mensaje: string) => void; onCancelar: () => void }) {
   const { obtenerToken } = useAuth()
   const ahora = new Date()
   const mesHoy = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}`
@@ -16,7 +16,7 @@ export function CambiarMonto({ alquiler, movimientos, onListo, onCancelar }: { a
   const cuotas = estadoCuotas(alquiler, movimientos, { hasta })
   // Meses desde los que se puede separar el cambio sin tocar los anteriores.
   const opciones = cuotas.filter((c) => cambiarMontoDesde(alquiler, c.mes, 1))
-  const [desde, setDesde] = useState((opciones.find((c) => c.mes >= mesHoy && c.pagado === 0) || opciones[opciones.length - 1])?.mes || '')
+  const [desde, setDesde] = useState((opciones.find((c) => c.mes === mesInicial) || opciones.find((c) => c.mes >= mesHoy && c.pagado === 0) || opciones[opciones.length - 1])?.mes || '')
   const [monto, setMonto] = useState('')
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')

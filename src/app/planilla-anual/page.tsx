@@ -40,6 +40,7 @@ export default function PlanillaAnualPage() {
   const [guardando, setGuardando] = useState(false)
   const [pegando, setPegando] = useState(false)
   const [texto, setTexto] = useState('')
+  const [traer, setTraer] = useState<{ origen: string; lista: FilaAnual[] | null; elegidos: string[] } | null>(null)
   const [viendo, setViendo] = useState<FilaAnual | null>(null)
   // Ventana abierta: cambiar el monto del contrato o registrar un cobro.
   const [ventana, setVentana] = useState<{ tipo: 'monto' | 'cobro' | 'corregir'; alquilerId: string; mes: string } | null>(null)
@@ -166,18 +167,30 @@ export default function PlanillaAnualPage() {
     setTexto('')
     setPegando(false)
   }
-  async function traerAnterior() {
+  // Lista de inquilinos de otro año para copiar a este (sin sus pagos):
+  // sirve para llenar años viejos, de cuando no había contrato.
+  async function verOtroAnio(origen: string) {
     setError('')
+    setMensaje('')
+    setTraer({ origen, lista: null, elegidos: [] })
     try {
-      const previas = (await leerAnio(String(Number(anio) - 1))).filas
-      if (!previas.length) return setMensaje(`No hay inquilinos cargados en ${Number(anio) - 1}.`)
-      const ids = new Set(filas!.map((f) => f.alquilerId).filter(Boolean))
-      const s = sumarPegadas(filas!, previas.filter((f) => !ids.has(f.alquilerId)).map(({ ubicacion, propiedad, nombre, canon }) => ({ ubicacion, propiedad, nombre, canon, meses: {} })), `c${Date.now()}`)
-      setFilas(s.filas)
-      setMensaje(s.nuevas ? `${s.nuevas} inquilinos traídos de ${Number(anio) - 1}, con los meses vacíos.` : 'Ya estaban todos.')
+      const actuales = filas!
+      const clave = (f: FilaAnual) => norm(`${f.ubicacion}|${f.propiedad}|${f.nombre}`)
+      const lista = (await leerAnio(origen)).filas.filter(
+        (f) => !actuales.some((x) => (f.alquilerId && x.alquilerId === f.alquilerId) || clave(x) === clave(f)) && !contratoParecido(f, actuales)
+      )
+      setTraer((t) => (t?.origen === origen ? { origen, lista, elegidos: lista.map((f) => f.key) } : t))
     } catch (err: any) {
-      setError(err.message)
+      setTraer(null)
+      setError(err.message || 'No se pudo leer ese año.')
     }
+  }
+  function agregarElegidos() {
+    const elegidos = traer!.lista!.filter((f) => traer!.elegidos.includes(f.key))
+    const s = sumarPegadas(filas!, elegidos.map(({ ubicacion, propiedad, nombre, canon }) => ({ ubicacion, propiedad, nombre, canon, meses: {} })), `c${Date.now()}`)
+    setFilas(s.filas)
+    setMensaje(`${s.nuevas} inquilinos agregados a ${anio}, con los meses vacíos. Corregí el monto mensual si era otro, tocá "Completar" para llenar sus meses y después "Guardar cambios".`)
+    setTraer(null)
   }
 
   async function guardar() {
@@ -251,7 +264,7 @@ export default function PlanillaAnualPage() {
   const th = 'px-1 py-2 font-semibold whitespace-nowrap sticky top-0 z-20 bg-ink'
   const inp = 'w-full px-1 py-1 rounded border font-body text-xs text-ink'
   const color = (f: FilaAnual, campo: (x: FilaAnual) => string) => (campo(f) !== (original.filter((x) => x.key === f.key).map(campo)[0] ?? '') ? 'border-ocre bg-[#FFF3C4]' : 'border-line bg-white')
-  const anios = Array.from({ length: 8 }, (_, i) => String(Number(anioHoy) + 1 - i))
+  const anios = Array.from({ length: 16 }, (_, i) => String(Number(anioHoy) + 1 - i))
   const botonSec = 'min-h-[38px] px-3 rounded-lg border border-line bg-white font-body text-xs text-ink'
 
   return (
@@ -267,6 +280,7 @@ export default function PlanillaAnualPage() {
               onChange={(e) => {
                 if (cantCambios && !confirm('Hay cambios sin guardar. ¿Cambiar de año y perderlos?')) return
                 setMensaje('')
+                setTraer(null)
                 setAnio(e.target.value)
               }}
               className="px-2 py-1 rounded border border-line bg-white font-body text-sm font-semibold text-ink"
@@ -320,7 +334,7 @@ export default function PlanillaAnualPage() {
               </thead>
               <tbody>
                 {filas.length === 0 && (
-                  <tr><td colSpan={18} className="px-3 py-6 text-center text-inksoft">Todavía no hay nada en {anio}. Agregá inquilinos, pegá tu planilla o traé los del año anterior.</td></tr>
+                  <tr><td colSpan={18} className="px-3 py-6 text-center text-inksoft">Todavía no hay nada en {anio}. Agregá inquilinos, pegá tu planilla o traé los de otro año: no hace falta que tengan contrato.</td></tr>
                 )}
                 {filas.map((f, i) => {
                   const fondo = i % 2 ? 'bg-panelalt' : 'bg-white'
@@ -424,8 +438,37 @@ export default function PlanillaAnualPage() {
           <div className="flex gap-2 flex-wrap mt-3">
             <button onClick={agregar} className="min-h-[38px] px-3 rounded-lg border border-verde bg-white font-body text-xs text-verde font-semibold">+ Agregar inquilino</button>
             <button onClick={() => setPegando((v) => !v)} className={botonSec}>{pegando ? 'Cerrar' : 'Pegar desde Google Sheets o Excel'}</button>
-            <button onClick={traerAnterior} className={botonSec}>Traer inquilinos de {Number(anio) - 1}</button>
+            <button onClick={() => (traer ? setTraer(null) : verOtroAnio(anio < anioHoy ? anioHoy : String(Number(anio) - 1)))} className={botonSec}>{traer ? 'Cerrar lista' : 'Traer inquilinos de otro año'}</button>
           </div>
+          {traer && (
+            <div className="mt-2 bg-panel border border-line rounded-xl p-3 max-w-xl font-body text-xs text-ink">
+              <label className="flex items-center gap-2 mb-2">
+                Copiar a <b>{anio}</b> los inquilinos de
+                <select value={traer.origen} onChange={(e) => verOtroAnio(e.target.value)} className="px-2 py-1 rounded border border-line bg-white">
+                  {anios.filter((a) => a !== anio).map((a) => <option key={a}>{a}</option>)}
+                </select>
+              </label>
+              {!traer.lista && <div className="text-inksoft">Buscando...</div>}
+              {traer.lista?.length === 0 && <div className="text-inksoft">No hay inquilinos de {traer.origen} que falten en {anio}.</div>}
+              {!!traer.lista?.length && (
+                <>
+                  <div className="text-[11px] text-inksoft mb-1">Destildá a los que no estaban en {anio}. Se copian los datos y el monto mensual, no los pagos.</div>
+                  {traer.lista.map((f) => (
+                    <label key={f.key} className="flex items-center gap-2 py-1 border-t border-line">
+                      <input
+                        type="checkbox"
+                        checked={traer.elegidos.includes(f.key)}
+                        onChange={(e) => setTraer({ ...traer, elegidos: e.target.checked ? [...traer.elegidos, f.key] : traer.elegidos.filter((k) => k !== f.key) })}
+                      />
+                      <span className="flex-1"><b>{f.nombre || '—'}</b> <span className="text-inksoft">{[f.ubicacion, f.propiedad].filter(Boolean).join(' — ')}</span></span>
+                      <span>{num(montoEscrito(f.canon) || 0)}</span>
+                    </label>
+                  ))}
+                  <button onClick={agregarElegidos} disabled={!traer.elegidos.length} className="mt-2 px-3 py-1.5 rounded-lg bg-ink text-white text-xs font-semibold disabled:opacity-50">Agregar {traer.elegidos.length} a {anio}</button>
+                </>
+              )}
+            </div>
+          )}
           {pegando && (
             <div className="mt-2 bg-panel border border-line rounded-xl p-3">
               <div className="font-body text-[11px] text-inksoft mb-1">

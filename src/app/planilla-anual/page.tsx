@@ -3,8 +3,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { PaginaProtegida } from '@/components/PaginaProtegida'
+import { VisorContrato } from '@/components/VisorContrato'
 import { SolapasPlanilla } from '@/components/SolapasPlanilla'
-import { formatoBs, redondear } from '@/lib/esquemaPago'
+import { fechaCorta, formatoBs, redondear } from '@/lib/esquemaPago'
 import { mesDeCobro } from '@/lib/cobros'
 import { aCSV, descargarArchivo, norm } from '@/lib/planilla'
 import { MESES_ANIO, mesCortoDe, FilaAnual, montoEscrito, pagadoEn, totalFila, armarFilas, contratoParecido, leerPlanillaPegada, sumarPegadas } from '@/lib/planillaAnual'
@@ -13,6 +14,9 @@ import { MESES_ANIO, mesCortoDe, FilaAnual, montoEscrito, pagadoEn, totalFila, a
 // con o sin contrato, para ver el balance general del año.
 
 const num = (n: number) => formatoBs(n, false)
+// "Bs 2.300" o, si es escalonado, "Bs 2.300 (3 meses), después Bs 2.500"
+const montoContrato = (tramos: { monto: number; meses: number | null }[]) =>
+  tramos.map((t) => `${formatoBs(t.monto)}${t.meses && tramos.length > 1 ? ` (${t.meses} ${t.meses === 1 ? 'mes' : 'meses'})` : ''}`).join(', después ') || '—'
 const CAMPOS = ['ubicacion', 'propiedad', 'nombre'] as const
 
 export default function PlanillaAnualPage() {
@@ -32,6 +36,7 @@ export default function PlanillaAnualPage() {
   const [guardando, setGuardando] = useState(false)
   const [pegando, setPegando] = useState(false)
   const [texto, setTexto] = useState('')
+  const [viendo, setViendo] = useState<FilaAnual | null>(null)
 
   async function pedir(ruta: string) {
     const token = await obtenerToken()
@@ -293,7 +298,12 @@ export default function PlanillaAnualPage() {
                           {f.alquilerId ? (
                             <div className={`px-1 text-ink max-w-[150px] ${c === 'nombre' ? 'font-semibold' : ''}`}>
                               {f[c] || '—'}
-                              {c === 'nombre' && <div className="text-[10px] font-normal text-verde">con contrato</div>}
+                              {c === 'nombre' && f.contrato && (
+                                <button type="button" onClick={() => setViendo(f)} aria-label={`Ver contrato de ${quien}`} title="Ver el contrato: fechas, monto y documento" className="block text-left text-[10px] font-normal text-verde whitespace-nowrap">
+                                  <span className="text-inksoft">{fechaCorta(f.contrato.desde)} a {f.contrato.hasta ? fechaCorta(f.contrato.hasta) : 'sin fin'}</span>
+                                  <span className="block font-semibold underline">con contrato · ver</span>
+                                </button>
+                              )}
                             </div>
                           ) : (
                             <input data-col={c} onKeyDown={bajar} aria-label={`${{ ubicacion: 'Ubicación', propiedad: 'Propiedad', nombre: 'Nombre' }[c]} de ${quien}`} title={f[c]} value={f[c]} onChange={(e) => editar(f.key, { [c]: e.target.value })} className={`${inp} ${color(f, (x) => x[c])}`} />
@@ -398,6 +408,29 @@ export default function PlanillaAnualPage() {
             {sinInquilino > 0 && <> En "Ingresos y gastos" hay {formatoBs(sinInquilino)} de alquileres de {anio} sin inquilino asociado: no están sumados acá, así que si faltan, escribilos en su fila.</>}
           </div>
         </>
+      )}
+      {viendo?.contrato && (
+        <VisorContrato
+          url={viendo.contrato.url}
+          titulo={`${viendo.nombre} — ${viendo.propiedad}`}
+          onCerrar={() => setViendo(null)}
+          detalle={
+            <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2 font-body text-sm text-ink">
+              {[
+                ['Desde', fechaCorta(viendo.contrato.desde)],
+                ['Hasta', viendo.contrato.hasta ? fechaCorta(viendo.contrato.hasta) : 'Sin fecha de fin'],
+                ['Monto por mes', montoContrato(viendo.contrato.tramos)],
+                ['Paga', `del 1 al ${viendo.contrato.diaCobro}`],
+                ['Estado', viendo.contrato.estado.charAt(0).toUpperCase() + viendo.contrato.estado.slice(1)],
+              ].map(([t, v]) => (
+                <div key={t}>
+                  <dt className="text-[11px] text-inksoft">{t}</dt>
+                  <dd className="m-0 font-semibold">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          }
+        />
       )}
     </PaginaProtegida>
   )

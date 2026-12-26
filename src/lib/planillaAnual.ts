@@ -10,12 +10,21 @@
 
 import { parsearTabla, leerMonto } from './importarGastos'
 import { estadoCuotas, esCobroDeAlquiler, mesDeCobro } from './cobros'
-import { redondear } from './esquemaPago'
+import { redondear, esquemaDeAlquiler } from './esquemaPago'
 import { norm } from './planilla'
 
 export const MESES_ANIO = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
 const CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 export const mesCortoDe = (mm: string) => CORTOS[Number(mm) - 1]
+
+export type DatosContratoFila = {
+  desde: string
+  hasta: string // '' = sin fecha de fin
+  tramos: { monto: number; meses: number | null }[]
+  diaCobro: number
+  estado: string
+  url: string // '' = no se subió el archivo
+}
 
 export type FilaAnual = {
   key: string
@@ -29,6 +38,7 @@ export type FilaAnual = {
   meses: Record<string, string>
   // Meses que salen de la planilla de cobros (solo filas de contrato).
   fijos: Record<string, { pagado: number; corresponde: number }>
+  contrato?: DatosContratoFila
 }
 
 // Monto escrito por una persona: "" -> null (sin dato), "0" -> 0,
@@ -72,6 +82,11 @@ export function armarFilas(anio: string, d: { guardadas: any[]; alquileres: any[
       ubicacion: nombre(d.propiedades, a.propiedadId), propiedad: nombre(d.unidades, a.unidadId), nombre: a.inquilinoNombre || '',
       canon: String(cuotas[cuotas.length - 1]?.montoMensual || a.montoMensual || ''),
       meses: aTexto(guardada?.meses), fijos,
+      contrato: {
+        desde: a.fechaInicio || '', hasta: a.fechaFin || '', diaCobro: Number(a.diaCobro) || 1, estado: a.estado || 'activo',
+        tramos: esquemaDeAlquiler(a)?.tramos || [],
+        url: /^https?:\/\//.test(a.contratoUrl || '') ? a.contratoUrl : '',
+      },
     })
   }
   for (const g of d.guardadas) {

@@ -310,6 +310,36 @@ export function cuotaDelMes(
   return cronograma.find((c) => c.mes === mes) || null
 }
 
+// Plan de pago con otro monto desde un mes en adelante, sin tocar las
+// cuotas anteriores. null si ese mes no tiene cuota, o si no se puede
+// separar: el primer mes proporcional usa el monto del primer tramo, así
+// que el mes siguiente no puede tener otro sin cambiar también ese.
+export function cambiarMontoDesde(
+  a: { fechaInicio: string; fechaFin?: string | null; diaCobro: number; esquemaPago?: any; montoMensual?: number },
+  mes: string,
+  monto: number
+): EsquemaPago | null {
+  const esquema = esquemaDeAlquiler(a)
+  if (!esquema || !(monto > 0)) return null
+  const cronograma = generarCronograma({ fechaInicio: a.fechaInicio, fechaFin: a.fechaFin || null, diaCobro: a.diaCobro, esquema, proyectarHasta: mes })
+  const i = cronograma.findIndex((c) => c.mes === mes)
+  if (i < 0) return null
+  if (i === 0) return { ...esquema, tramos: [{ monto, meses: null }] }
+  // Los tramos se cuentan en meses completos (sin el proporcional inicial).
+  const previas = cronograma.slice(0, i).filter((c) => c.tipo !== 'proporcional_inicio')
+  if (!previas.length) return null
+  const tramos: TramoCanon[] = []
+  for (const m of previas.map((c) => c.montoMensual)) {
+    const ultimo = tramos[tramos.length - 1]
+    if (ultimo && ultimo.monto === m) ultimo.meses!++
+    else tramos.push({ monto: m, meses: 1 })
+  }
+  const ultimo = tramos[tramos.length - 1]
+  if (ultimo.monto === monto) ultimo.meses = null
+  else tramos.push({ monto, meses: null })
+  return { ...esquema, tramos }
+}
+
 // Próximo cambio de monto a partir de un mes (para mostrar "desde
 // enero 2027 pasa a Bs 2.500").
 export function proximoAumento(cronograma: Cuota[], desdeMes: string) {

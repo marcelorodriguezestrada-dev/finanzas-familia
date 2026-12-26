@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { PaginaProtegida } from '@/components/PaginaProtegida'
+import { CambiarMonto } from '@/components/CambiarMonto'
+import { RegistrarCobro } from '@/components/RegistrarCobro'
 import { VisorContrato } from '@/components/VisorContrato'
 import { SolapasPlanilla } from '@/components/SolapasPlanilla'
 import { fechaCorta, formatoBs, redondear } from '@/lib/esquemaPago'
@@ -30,13 +32,15 @@ export default function PlanillaAnualPage() {
   const [original, setOriginal] = useState<FilaAnual[]>([])
   const [borradas, setBorradas] = useState<string[]>([])
   const [movimientos, setMovimientos] = useState<any[]>([])
-  const [alquilerIds, setAlquilerIds] = useState<string[]>([])
+  const [alquileres, setAlquileres] = useState<any[]>([])
   const [error, setError] = useState('')
   const [mensaje, setMensaje] = useState('')
   const [guardando, setGuardando] = useState(false)
   const [pegando, setPegando] = useState(false)
   const [texto, setTexto] = useState('')
   const [viendo, setViendo] = useState<FilaAnual | null>(null)
+  // Ventana abierta: cambiar el monto del contrato o registrar un cobro.
+  const [ventana, setVentana] = useState<{ tipo: 'monto' | 'cobro'; alquilerId: string; mes: string } | null>(null)
 
   async function pedir(ruta: string) {
     const token = await obtenerToken()
@@ -57,7 +61,7 @@ export default function PlanillaAnualPage() {
       setOriginal(d.filas)
       setBorradas([])
       setMovimientos(d.movimientos)
-      setAlquilerIds(d.alquileres.map((x: any) => x.id))
+      setAlquileres(d.alquileres)
     } catch (err: any) {
       if (vigente()) setError(err.message || 'No se pudieron cargar los datos.')
     }
@@ -72,6 +76,29 @@ export default function PlanillaAnualPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anio])
+
+  // Tras cambiar un monto o registrar un cobro: actualiza lo que sale de
+  // los contratos sin perder lo que se está escribiendo en la planilla.
+  async function contratoActualizado(texto: string) {
+    setVentana(null)
+    setError('')
+    setMensaje('')
+    try {
+      const d = await leerAnio(anio)
+      const alDia = (l: FilaAnual[]) =>
+        l.map((f) => {
+          const n = f.alquilerId ? d.filas.find((x) => x.alquilerId === f.alquilerId) : null
+          return n ? { ...f, canon: n.canon, fijos: n.fijos, contrato: n.contrato } : f
+        })
+      setFilas((p) => alDia(p!))
+      setOriginal(alDia)
+      setMovimientos(d.movimientos)
+      setAlquileres(d.alquileres)
+      setMensaje(texto)
+    } catch {
+      setError('Se guardó, pero no se pudo actualizar la pantalla. Recargá la página.')
+    }
+  }
 
   // Qué cambió en cada fila respecto de lo guardado.
   const pendientes = useMemo(() => {
@@ -179,6 +206,12 @@ export default function PlanillaAnualPage() {
     }
   }
 
+  // Se puede registrar un cobro hasta el mes que viene (pago adelantado).
+  const siguiente = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 1)
+  const mesSiguiente = `${siguiente.getFullYear()}-${String(siguiente.getMonth() + 1).padStart(2, '0')}`
+  const cobrable = (mes: string) => mes <= mesSiguiente
+  const alquilerVentana = ventana && alquileres.find((a) => a.id === ventana.alquilerId)
+
   // ---- Balance del año
   const lista = filas || []
   const cobrado = MESES_ANIO.map((m) => redondear(lista.reduce((s, f) => s + (pagadoEn(f, m) || 0), 0)))
@@ -186,7 +219,7 @@ export default function PlanillaAnualPage() {
   const gastos = MESES_ANIO.map((mm) => redondear(delAnio.filter((m) => m.tipo === 'gasto' && String(m.fecha || '').startsWith(`${anio}-${mm}`)).reduce((s, m) => s + Number(m.monto || 0), 0)))
   const suma = (l: number[]) => redondear(l.reduce((s, n) => s + n, 0))
   // Alquileres cargados sin elegir inquilino: no se sabe de qué fila son.
-  const sinInquilino = redondear(movimientos.filter((m) => m.tipo === 'ingreso' && m.categoria === 'Alquiler' && !alquilerIds.includes(m.alquilerId) && mesDeCobro(m).startsWith(anio)).reduce((s, m) => s + Number(m.monto || 0), 0))
+  const sinInquilino = redondear(movimientos.filter((m) => m.tipo === 'ingreso' && m.categoria === 'Alquiler' && !alquileres.some((a) => a.id === m.alquilerId) && mesDeCobro(m).startsWith(anio)).reduce((s, m) => s + Number(m.monto || 0), 0))
   const porUbicacion = new Map<string, { nombre: string; total: number }>()
   for (const f of lista) {
     const k = norm(f.ubicacion)
@@ -312,7 +345,11 @@ export default function PlanillaAnualPage() {
                         </td>
                       ))}
                       <td className="px-1 py-1 text-right">
-                        {f.alquilerId ? num(Number(f.canon) || 0) : <input data-col="canon" onKeyDown={bajar} inputMode="decimal" aria-label={`Mensual de ${quien}`} value={f.canon} onChange={(e) => editar(f.key, { canon: e.target.value })} className={`${inp} text-right ${color(f, (x) => x.canon)}`} />}
+                        {f.alquilerId ? (
+                          <button type="button" onClick={() => setVentana({ tipo: 'monto', alquilerId: f.alquilerId!, mes: '' })} aria-label={`Cambiar monto de ${quien}`} title="Cambiar el monto mensual" className="w-full px-1 py-1 rounded border border-line bg-white text-right text-ink underline">
+                            {num(Number(f.canon) || 0)}
+                          </button>
+                        ) : <input data-col="canon" onKeyDown={bajar} inputMode="decimal" aria-label={`Mensual de ${quien}`} value={f.canon} onChange={(e) => editar(f.key, { canon: e.target.value })} className={`${inp} text-right ${color(f, (x) => x.canon)}`} />}
                       </td>
                       {MESES_ANIO.map((m) => {
                         const fijo = f.fijos[m]
@@ -321,9 +358,15 @@ export default function PlanillaAnualPage() {
                           const c = fijo.pagado > 0 && fijo.pagado >= fijo.corresponde - 0.009 ? 'bg-[#E8F3EC] text-verde' : fijo.pagado > 0 ? 'bg-[#FBF4E4] text-ink' : futuro ? 'text-inksoft' : 'bg-[#FBEDEA] text-rojo'
                           return (
                             <td key={m} className="px-0.5 py-1">
-                              <a href="/planilla" title={`Según contrato: ${formatoBs(fijo.corresponde)}. Se carga en "Cobros por contrato".`} className={`block rounded px-1 py-1 text-right ${c}`}>
-                                {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
-                              </a>
+                              {cobrable(`${anio}-${m}`) && fijo.pagado < fijo.corresponde - 0.009 ? (
+                                <button type="button" onClick={() => setVentana({ tipo: 'cobro', alquilerId: f.alquilerId!, mes: `${anio}-${m}` })} aria-label={`Cargar cobro de ${mesCortoDe(m)} de ${quien}`} title={`Corresponden ${formatoBs(fijo.corresponde)}. Tocá para cargar lo que pagó.`} className={`block w-full rounded border border-line px-1 py-1 text-right underline ${c}`}>
+                                  {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
+                                </button>
+                              ) : (
+                                <div title={fijo.pagado > 0 ? 'Cobrado. Para corregirlo, borrá el cobro en Ingresos y gastos.' : `Corresponden ${formatoBs(fijo.corresponde)}.`} className={`rounded px-1 py-1 text-right ${c}`}>
+                                  {fijo.pagado > 0 ? num(fijo.pagado) : futuro ? '·' : '0'}
+                                </div>
+                              )}
                             </td>
                           )
                         }
@@ -402,12 +445,27 @@ export default function PlanillaAnualPage() {
           )}
 
           <div className="font-body text-[11px] text-inksoft mt-4 leading-relaxed max-w-3xl">
-            <b>Con contrato:</b> aparecen solos, y los meses con color salen de "Cobros por contrato", donde se cargan. Los meses anteriores al contrato se escriben acá.{' '}
+            <b>Con contrato:</b> aparecen solos. Tocá el monto mensual para cambiarlo desde el mes que elijas, y un mes con color para cargar lo que pagó: esos dos cambios se guardan en el momento y el cobro sí suma en el Balance. Los meses anteriores al contrato se escriben directo.{' '}
             <b>Gastos:</b> son los de "Ingresos y gastos" que tienen una propiedad elegida.{' '}
-            <b>Ojo:</b> lo que escribís en esta planilla no se suma al Balance mensual ni al Dashboard.
+            <b>Ojo:</b> lo que escribís en las celdas blancas no se suma al Balance mensual ni al Dashboard.
             {sinInquilino > 0 && <> En "Ingresos y gastos" hay {formatoBs(sinInquilino)} de alquileres de {anio} sin inquilino asociado: no están sumados acá, así que si faltan, escribilos en su fila.</>}
           </div>
         </>
+      )}
+      {ventana && alquilerVentana && (
+        <div className="fixed inset-0 z-50 bg-black/60 p-3 flex items-center justify-center" onKeyDown={(e) => e.key === 'Escape' && setVentana(null)}>
+          <div role="dialog" aria-modal="true" aria-label={ventana.tipo === 'monto' ? 'Cambiar monto' : 'Registrar cobro'} className="bg-white rounded-xl w-full max-w-[560px] max-h-full overflow-auto p-4">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div className="font-body text-sm font-semibold text-ink">{ventana.tipo === 'monto' ? 'Cambiar monto' : 'Registrar cobro'} · {alquilerVentana.inquilinoNombre}</div>
+              <button type="button" autoFocus={ventana.tipo === 'cobro'} onClick={() => setVentana(null)} aria-label="Cerrar ventana" className="px-2 font-body text-sm text-inksoft">✕</button>
+            </div>
+            {ventana.tipo === 'monto' ? (
+              <CambiarMonto alquiler={alquilerVentana} movimientos={movimientos} onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+            ) : (
+              <RegistrarCobro alquilerIdInicial={ventana.alquilerId} mesInicial={ventana.mes} bloquearAlquiler onListo={contratoActualizado} onCancelar={() => setVentana(null)} />
+            )}
+          </div>
+        </div>
       )}
       {viendo?.contrato && (
         <VisorContrato

@@ -72,13 +72,15 @@ export function RegistrarCobro({
 
   // Al cambiar de alquiler o al cargar sus cobros: período = la cuota
   // pedida (si tiene saldo) o la más vieja con saldo; monto = lo que falta.
+  // Los cobros y la lista de alquileres llegan por separado: hay que esperar
+  // a los dos, en cualquier orden, o el período queda vacío.
   useEffect(() => {
-    if (!movs) return
+    if (!movs || !alquiler) return
     const elegida = cuotas.find((c) => c.mes === (mesInicial || mes)) || cuotas[0]
     setMes(elegida?.mes || '')
     setMonto(elegida ? String(elegida.pendiente) : '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [movs])
+  }, [movs, alquiler?.id])
 
   const montoNum = Number(monto) || 0
   const parcial = !!cuota && montoNum > 0 && montoNum < cuota.pendiente - 0.009
@@ -129,7 +131,7 @@ export function RegistrarCobro({
         </select>
         {alquiler && (
           <div className="font-body text-[11px] text-inksoft mt-1">
-            🏠 {lugar(alquiler)} · Administra: <b className="text-ink">{alquiler.administradorNombre || '—'}</b> · paga del 1 al {alquiler.diaCobro}
+            {lugar(alquiler)} · Administra: <b className="text-ink">{alquiler.administradorNombre || '—'}</b> · paga del 1 al {alquiler.diaCobro}
           </div>
         )}
       </div>
